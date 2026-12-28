@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Task dashboard</h1>
+<p class="muted">Manage and track your tasks in one place.</p>
+<section class="stats" aria-label="Task statistics">
+  <div class="stat"><span>Total tasks</span><strong id="total">{{ total }}</strong></div>
+  <div class="stat green"><span>Completed</span><strong id="completed">{{ completed }}</strong></div>
+  <div class="stat amber"><span>Pending</span><strong id="pending">{{ pending }}</strong></div>
+</section>
+<section class="panel">
+  <h2>Add a task</h2>
+  <form class="add" method="post" action="{{ url_for('add_task') }}">
+    <label class="sr" for="title">Task title</label><input id="title" name="title" placeholder="Enter a task title" maxlength="150" required><button type="submit">Add task</button>
+  </form>
+</section>
+<section class="panel"><h2>All tasks</h2>
+{% for task in tasks %}
+  <article class="task">
+    <div class="task-info"><div class="task-title">{{ task.title }}</div><span class="status {{ 'complete' if task.completed else 'pending' }}">{{ 'Completed' if task.completed else 'Pending' }}</span></div>
+    <div class="actions">
+      <form method="post" action="{{ url_for('toggle_task', task_id=task.id) }}"><button class="secondary" type="submit">{{ 'Mark pending' if task.completed else 'Complete' }}</button></form>
+      <a class="button secondary" href="{{ url_for('edit_task', task_id=task.id) }}">Edit</a>
+      <form method="post" action="{{ url_for('delete_task', task_id=task.id) }}"><button class="danger" type="submit">Delete</button></form>
+    </div>
+  </article>
+{% else %}<p class="muted">No tasks yet. Add your first task above.</p>{% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Task Manager{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header><div class="wrap"><a class="brand" href="{{ url_for('index') }}">Task Manager</a><span>Cloud Computing Project</span></div></header>
+<main class="wrap">{% block content %}{% endblock %}</main>
+<footer class="wrap">DevOps &amp; Microsoft Azure &middot; Task Management System</footer>
+</body>
+</html>
