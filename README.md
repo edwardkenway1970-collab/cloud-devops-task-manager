@@ -12,3 +12,5 @@ python -m venv .venv
 ```
 
 Open http://127.0.0.1:5000/. Use sample tasks only; this is a shared demo application, not a private task service. The SQLite file is created automatically under `instance/` by default. `DATABASE_PATH` and `APP_VERSION` can be configured as environment variables. `/health` and `/version` support deployment checks.
+
+Deployment: Both CI/CD pipelines will deploy the application to Microsoft Azure.
