@@ -1,0 +1,40 @@
+name: Task Manager CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    name: Build and test application
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Source code checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Validate application build
+        run: python -m compileall -q app.py tests
+      - name: Run automated tests
+        run: python -m pytest -v --junitxml=test-results.xml
+      - name: Save test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results
+          path: test-results.xml
+          if-no-files-found: ignore
+      - name: Build Docker image
+        run: docker build --platform linux/amd64 -t task-manager:ci .

@@ -1,0 +1,120 @@
+name: Task Manager Azure Deployment
+
+on:
+  workflow_run:
+    workflows: ['Task Manager CI']
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: task-manager-azure-deployment
+  cancel-in-progress: false
+
+env:
+  IMAGE_REPO: royalkenway/task-manager
+  AZURE_GROUP: rg-cloud-devops
+  AZURE_APP: royalkenway-task-manager
+  APP_URL: https://royalkenway-task-manager.azurewebsites.net
+
+jobs:
+  deploy:
+    name: Publish image and deploy to Azure
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout tested main revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Check deployment mode and revision
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode=$(tr -d '[:space:]' < deployment-mode.txt)
+          if [[ "$mode" != github && "$mode" != jenkins ]]; then
+            echo 'Invalid deployment-mode.txt'; exit 1
+          fi
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$mode" != github || "$latest" != "$(git rev-parse HEAD)" ]]; then
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            echo 'Deployment skipped: Jenkins mode or superseded revision.'
+            exit 0
+          fi
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          tag="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(git rev-parse --short=12 HEAD)"
+          echo "IMAGE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "FULL_IMAGE=$IMAGE_REPO:$tag" >> "$GITHUB_ENV"
+      - name: Build versioned Docker image
+        if: steps.gate.outputs.enabled == 'true'
+        run: docker build --platform linux/amd64 --build-arg APP_VERSION="$IMAGE_TAG" -t "$FULL_IMAGE" .
+      - name: Authenticate to Docker Hub
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: printf '%s' "$DH_TOKEN" | docker login --username "$DH_USER" --password-stdin
+      - name: Publish image to Docker Hub
+        if: steps.gate.outputs.enabled == 'true'
+        run: docker push "$FULL_IMAGE"
+      - name: Authenticate to Azure
+        if: steps.gate.outputs.enabled == 'true'
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+      - name: Deploy container to Azure App Service
+        if: steps.gate.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$latest" != "$(git rev-parse HEAD)" ]]; then
+            echo 'Main changed during build; rerun CI for the current revision.'
+            exit 1
+          fi
+          az webapp config container set --resource-group "$AZURE_GROUP" --name "$AZURE_APP" --container-image-name "$FULL_IMAGE" --output none
+          az webapp restart --resource-group "$AZURE_GROUP" --name "$AZURE_APP" --output none
+          echo "Azure deployment requested for $FULL_IMAGE"
+      - name: Verify health and deployed version
+        if: steps.gate.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import time
+          from urllib.request import urlopen
+
+          url = os.environ['APP_URL']
+          expected = os.environ['IMAGE_TAG']
+          for attempt in range(1, 31):
+              try:
+                  with urlopen(url + '/health?release=' + expected, timeout=10) as response:
+                      health = json.load(response)
+                  with urlopen(url + '/version?release=' + expected, timeout=10) as response:
+                      version = json.load(response)
+                  print(f'Attempt {attempt}: health={health}, version={version}', flush=True)
+                  if health.get('status') == 'healthy' and version.get('version') == expected:
+                      print('DEPLOYMENT VERIFIED: ' + expected)
+                      with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                          summary.write(f'## Deployment verified\n\nImage: `{os.environ["FULL_IMAGE"]}`\n\nApplication: {url}\n')
+                      break
+              except Exception as exc:
+                  print(f'Attempt {attempt}: {exc}', flush=True)
+              if attempt < 30:
+                  time.sleep(10)
+          else:
+              raise SystemExit('Azure did not return the expected healthy release')
+          PY
+      - name: Log out of Docker Hub
+        if: always() && steps.gate.outputs.enabled == 'true'
+        run: docker logout || true
